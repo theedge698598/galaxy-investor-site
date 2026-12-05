@@ -58,21 +58,57 @@ function returnClass(ret) {
   return ret.startsWith('+') ? 'up' : 'down';
 }
 
+const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+// Yahoo and CoinGecko intermittently reject or rate-limit requests from
+// GitHub-hosted runners (HTTP 403/429/5xx or dropped connections), which made
+// this job fail in seconds on some days while succeeding on others. Retry
+// transient failures with backoff before giving up.
+async function fetchJsonWithRetry(url, label, attempts = 4) {
+  const delays = [2000, 5000, 12000];
+  let lastError;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const response = await fetch(url, { headers: { 'user-agent': BROWSER_UA } });
+      if (response.ok) return await response.json();
+      const retryable = response.status === 403 || response.status === 429 || response.status >= 500;
+      lastError = new Error(`${label} HTTP ${response.status}`);
+      if (!retryable) throw lastError;
+    } catch (error) {
+      if (error === lastError) throw error;
+      lastError = error;
+    }
+    if (attempt < attempts) {
+      console.log(`${label}: attempt ${attempt} failed (${lastError.message}); retrying...`);
+      await sleep(delays[attempt - 1]);
+    }
+  }
+  throw lastError;
+}
+
 async function yahooPrice(symbol) {
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=1d&interval=1m`;
-  const response = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0 EdgeInvestingPriceUpdater/1.0' } });
-  if (!response.ok) throw new Error(`Yahoo ${symbol} HTTP ${response.status}`);
-  const data = await response.json();
-  const price = data.chart?.result?.[0]?.meta?.regularMarketPrice;
-  if (!Number.isFinite(price)) throw new Error(`Yahoo ${symbol} returned no regularMarketPrice`);
-  return price;
+  let lastError;
+  for (const host of ['query1.finance.yahoo.com', 'query2.finance.yahoo.com']) {
+    try {
+      const url = `https://${host}/v8/finance/chart/${encodeURIComponent(symbol)}?range=1d&interval=1m`;
+      const data = await fetchJsonWithRetry(url, `Yahoo ${symbol} (${host})`);
+      const price = data.chart?.result?.[0]?.meta?.regularMarketPrice;
+      if (!Number.isFinite(price)) throw new Error(`Yahoo ${symbol} returned no regularMarketPrice`);
+      return price;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
 }
 
 async function coinGeckoPrice(id) {
   const url = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(id)}&vs_currencies=usd`;
-  const response = await fetch(url, { headers: { 'user-agent': 'Mozilla/5.0 EdgeInvestingPriceUpdater/1.0' } });
-  if (!response.ok) throw new Error(`CoinGecko ${id} HTTP ${response.status}`);
-  const data = await response.json();
+  const data = await fetchJsonWithRetry(url, `CoinGecko ${id}`);
   const price = data?.[id]?.usd;
   if (!Number.isFinite(price)) throw new Error(`CoinGecko ${id} returned no usd price`);
   return price;
@@ -89,9 +125,13 @@ function performanceBlock(article, currentPrice, ret) {
 }
 
 function replaceOnce(text, regex, replacement, label) {
-  const next = text.replace(regex, replacement);
-  if (next === text) throw new Error(`No replacement made for ${label}`);
-  return next;
+  // Fail only when the expected markup is absent. A replacement that
+  // produces identical text (e.g. a same-day re-run with an unchanged
+  // price) is a successful no-op, not an error.
+  regex.lastIndex = 0;
+  if (!regex.test(text)) throw new Error(`No match found for ${label}`);
+  regex.lastIndex = 0;
+  return text.replace(regex, replacement);
 }
 
 function updatePublishDate(html) {
