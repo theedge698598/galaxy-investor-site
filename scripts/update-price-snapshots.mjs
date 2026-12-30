@@ -1,12 +1,7 @@
 #!/usr/bin/env node
 import { readFile, writeFile } from 'node:fs/promises';
 
-const today = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/Toronto',
-  month: 'long',
-  day: 'numeric',
-  year: 'numeric'
-}).format(new Date());
+
 
 const articles = [
   {
@@ -17,8 +12,6 @@ const articles = [
     articlePath: 'research/qcom/index.html',
     priceSource: 'yahoo',
     yahooSymbol: 'QCOM',
-    homepageMetaRegex: /Stock primer · Semiconductors · Published May 2, 2026(?: · Updated [^·<]+)?(?: ?· ?[+\-−]\d+(?:\.\d+)?% since publish)*/g,
-    homepageMeta: () => `Stock primer · Semiconductors · Published May 2, 2026 · Updated ${today}`,
   },
   {
     ticker: 'SYRUP',
@@ -28,8 +21,6 @@ const articles = [
     articlePath: 'research/maple/index.html',
     priceSource: 'coingecko',
     coinGeckoId: 'syrup',
-    homepageMetaRegex: /Crypto primer · On[- ]chain lending · Published May 4, 2026(?: · Updated [^·<]+)?(?: ?· ?[+\-−]\d+(?:\.\d+)?% since publish)*/g,
-    homepageMeta: () => `Crypto primer · On-chain lending · Published May 4, 2026 · Updated ${today}`,
   },
   {
     ticker: 'GLXY',
@@ -39,8 +30,6 @@ const articles = [
     articlePath: 'research/galaxy/index.html',
     priceSource: 'yahoo',
     yahooSymbol: 'GLXY',
-    homepageMetaRegex: /Crypto infrastructure · Helios · Published April 23, 2026(?: · Updated [^·<]+)?(?: ?· ?[+\-−]\d+(?:\.\d+)?% since publish)*/g,
-    homepageMeta: () => `Crypto infrastructure · Helios · Published April 23, 2026 · Updated ${today}`,
   }
 ];
 
@@ -98,7 +87,8 @@ async function yahooPrice(symbol) {
       const data = await fetchJsonWithRetry(url, `Yahoo ${symbol} (${host})`);
       const price = data.chart?.result?.[0]?.meta?.regularMarketPrice;
       if (!Number.isFinite(price)) throw new Error(`Yahoo ${symbol} returned no regularMarketPrice`);
-      return price;
+      const asOf = data.chart.result[0].meta.regularMarketTime;
+      return { price, asOf };
     } catch (error) {
       lastError = error;
     }
@@ -107,11 +97,11 @@ async function yahooPrice(symbol) {
 }
 
 async function coinGeckoPrice(id) {
-  const url = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(id)}&vs_currencies=usd`;
+  const url = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(id)}&vs_currencies=usd&include_last_updated_at=true`;
   const data = await fetchJsonWithRetry(url, `CoinGecko ${id}`);
   const price = data?.[id]?.usd;
   if (!Number.isFinite(price)) throw new Error(`CoinGecko ${id} returned no usd price`);
-  return price;
+  return { price, asOf: data[id].last_updated_at };
 }
 
 async function priceFor(article) {
@@ -121,7 +111,7 @@ async function priceFor(article) {
 }
 
 function performanceBlock(article, currentPrice, ret) {
-  return `<div class="research-performance" aria-label="Performance since first publish"><div><span class="label">Ticker</span><span class="value">${article.displayTicker}</span></div><div><span class="label">Price at first publish</span><span class="value">${article.firstPublishText}</span></div><div><span class="label">Price snapshot</span><span class="value">${money(currentPrice)}</span></div><div class="${returnClass(ret)}"><span class="label">Return since publish</span><span class="value">${ret}</span></div></div>`;
+  return `<div class="research-performance" aria-label="Performance since first publish"><div><span class="label">Ticker</span><span class="value">${article.displayTicker}</span></div><div><span class="label">Price at first publish</span><span class="value">${article.firstPublishText}</span></div><div><span class="label">Price snapshot (USD)</span><span class="value">${money(currentPrice)}</span></div><div class="${returnClass(ret)}"><span class="label">Price change since publication</span><span class="value">${ret}</span></div></div>`;
 }
 
 function replaceOnce(text, regex, replacement, label) {
@@ -134,54 +124,44 @@ function replaceOnce(text, regex, replacement, label) {
   return text.replace(regex, replacement);
 }
 
-function updatePublishDate(html) {
-  return html.replace(
-    /<div class="publish-date"><strong>Published<\/strong> ([^<]+?)(?:<span class="sep">·<\/span><strong>Updated<\/strong> [^<]+)?<\/div>/,
-    `<div class="publish-date"><strong>Published</strong> $1<span class="sep">·</span><strong>Updated</strong> ${today}</div>`
-  );
-}
-
-for (const article of articles) {
-  article.currentPrice = await priceFor(article);
-  article.return = returnText(article.firstPublishPrice, article.currentPrice);
-  console.log(`${article.ticker}: ${money(article.currentPrice)} (${article.return})`);
-}
-
-for (const article of articles) {
-  let html = await readFile(article.articlePath, 'utf8');
-  html = updatePublishDate(html);
-  html = replaceOnce(
-    html,
-    /<div class="research-performance" aria-label="(?:Performance since first publish|Research snapshot)">.*?<\/div><\/div>/,
-    performanceBlock(article, article.currentPrice, article.return),
-    `${article.ticker} performance block`
-  );
-  await writeFile(article.articlePath, html);
-}
-
+const pages = new Map();
 for (const path of ['index.html', 'research/index.html']) {
-  let html = await readFile(path, 'utf8');
-  for (const article of articles) {
-    html = replaceOnce(html, article.homepageMetaRegex, article.homepageMeta(article.return), `${path} ${article.ticker} card meta`);
-  }
-  await writeFile(path, html);
+  pages.set(path, await readFile(path, 'utf8'));
 }
-
-let researchIndex = await readFile('research/index.html', 'utf8');
-const qcom = articles.find(article => article.ticker === 'QCOM');
-const chip = `<span class="chip" style="background:var(--edge-soft);color:var(--edge-deep)">${qcom.return} since publish</span>`;
-// Strip any existing return chips first, then insert exactly one fresh chip.
-// Idempotent: also collapses any historic stack. The character class covers both
-// the ASCII hyphen and U+2212 minus sign that returnText() emits for negatives;
-// the old regex only matched ASCII, so every down day appended a duplicate chip.
-researchIndex = researchIndex.replace(
-  /<span class="chip" style="background:var\(--edge-soft\);color:var\(--edge-deep\)">[+\-\u2212]\d+(?:\.\d+)?% since publish<\/span>/g,
-  ''
-);
-researchIndex = replaceOnce(
-  researchIndex,
-  /(<span class="chip">Featured<\/span><span class="chip">Stock primer<\/span><span class="chip">Published May 2, 2026<\/span>)/,
-  `$1${chip}`,
-  'research featured QCOM chip'
-);
-await writeFile('research/index.html', researchIndex);
+let successes = 0;
+for (const article of articles) {
+  let quote;
+  try {
+    quote = await priceFor(article);
+    if (!(quote.price > 0 && Number.isFinite(quote.asOf) && quote.asOf > 0)) {
+      throw new Error('Missing quote or timestamp');
+    }
+  } catch (error) {
+    console.warn(article.ticker, 'keeping the previous quote and date.', error.message);
+    continue;
+  }
+  const date = new Date(quote.asOf * 1000);
+  const format = month => date.toLocaleDateString('en-US', {
+    month, day: 'numeric', year: 'numeric', timeZone: 'America/Toronto'
+  });
+  const ret = returnText(article.firstPublishPrice, quote.price);
+  let html = await readFile(article.articlePath, 'utf8');
+  const stamp = /(<strong>Price updated<\/strong> )([^<]+)/;
+  const prev = Date.parse(html.match(stamp)?.[2]);
+  if (!Number.isFinite(prev) || Date.parse(format('long')) < prev) {
+    console.warn(article.ticker, 'ignoring out-of-order quote');
+    continue;
+  }
+  html = replaceOnce(html, stamp, '$1' + format('long'), article.ticker + ' date');
+  html = replaceOnce(html, /<div class="research-performance" aria-label="Performance since first publish">.*?<\/div><\/div>/,
+    () => performanceBlock(article, quote.price, ret), article.ticker + ' prices');
+  pages.set(article.articlePath, html);
+  const card = new RegExp('(<span data-quote-date="' + article.ticker + '">)[^<]+', 'g');
+  for (const path of ['index.html', 'research/index.html']) {
+    pages.set(path, replaceOnce(pages.get(path), card, '$1' + format('short'), path + ' ' + article.ticker));
+  }
+  console.log(article.ticker, format('long'), money(quote.price), ret);
+  successes++;
+}
+if (!successes) throw new Error('No usable quotes. Previous prices retained.');
+for (const [path, html] of pages) await writeFile(path, html);
