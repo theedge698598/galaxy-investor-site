@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Broblitz • Island Uprising</title>
+<meta name="description" content="Play Broblitz, a free side-scrolling action game with 12 heroes, 15 island missions and destructible terrain.">
+<link rel="canonical" href="https://edgeinvesting.xyz/broblitz/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23ffb716' d='M7 0H15L10 6H14L2 16L6 9H2Z'/%3E%3C/svg%3E">
+<style>
+*{box-sizing:border-box;touch-action:none;user-select:none;-webkit-user-select:none}
+body{margin:0;overflow:hidden;background:#0e0a1e;display:grid;place-items:center;height:100dvh}
+#screen{position:relative;width:min(100vw,177.778dvh);aspect-ratio:16/9;overflow:hidden}
+#screen.title{width:min(100vw,205dvh);height:min(100dvh,71vw);aspect-ratio:auto}
+canvas{width:100%;height:100%;display:block;outline:0;image-rendering:pixelated}
+#touch{display:none;position:absolute;inset:0;pointer-events:none}
+#touch button{position:absolute;pointer-events:auto;color:white;background:#140e29b0;border:2px solid #fff9;border-radius:50%;width:8%;aspect-ratio:1;font:bold 2vw monospace;padding:0}
+#touch button.on{background:#ffab19;color:black}
+@media(pointer:coarse){#screen.play #touch{display:block}}
+</style>
+</head>
+<body>
+<main id="screen" class="title">
+<canvas id="game" width="1152" height="648" tabindex="0" aria-label="Broblitz. Use the arrows to select and Enter to confirm. H opens the field manual."></canvas>
+<div id="touch">
+<button style="bottom:6%;left:1%" data-key="KeyA">◀</button>
+<button style="bottom:6%;left:18%" data-key="KeyD">▶</button>
+<button style="bottom:1%;left:9.5%" data-key="KeyS">▼</button>
+<button style="bottom:17%;left:9.5%" data-key="KeyW">▲</button>
+<button style="bottom:4%;right:2%;width:10%" data-key="Enter">FIRE</button>
+<button style="bottom:4%;right:13%" data-key="KeyW">JUMP</button>
+<button style="bottom:24%;right:3%" data-key="ShiftLeft">SP</button>
+<button style="bottom:20%;right:20%" data-key="Space">DASH</button>
+</div>
+</main>
+<script src="campaign.js?v=7f30c8cb3a1d"></script>
+<script src="game.js?v=baf325cb65c6"></script>
+<script src="art.js?v=8f4556a394c9"></script>
+<script src="interface.js?v=6a3b3987d682"></script>
+</body>
+</html>
